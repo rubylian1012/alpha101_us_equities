@@ -13,6 +13,7 @@ import pandas as pd
 from src import config
 from src.alphas import compute_all
 from src.data import ROOT, build_panels, summarize
+from src.backtest import backtest_all
 from src.evaluate import evaluate_all
 
 REPORTS = ROOT / "reports"
@@ -54,6 +55,33 @@ def main():
     for c in ["q1", "q2", "q3", "q4", "q5", "ls_spread", "ls_spread_cc"]:
         q[c] = q[c] * 1e4   # in basis points
     print(q.round(2).rename(columns=lambda c: c + ("_bps" if c.startswith(("q", "ls_spread")) and c != "ls_spread_t" else "")).to_string())
+
+    # Stage 5: backtest with costs
+    bt_table, bt_daily = backtest_all(alphas, panels, config.COST_BPS_GRID)
+    bt_table.to_csv(REPORTS / "backtest_summary.csv", index=False, float_format="%.6f")
+    main_cost = bt_table[bt_table["cost_bps"] == config.COST_BPS].set_index("alpha")
+
+    print(f"\nBACKTEST, full sample, {config.COST_BPS} bps per side")
+    for side in ["long_short", "long_only"]:
+        cols = {f"{side}_gross_ann_return": "gross_ret", f"{side}_net_ann_return": "net_ret",
+                f"{side}_net_ann_vol": "net_vol", f"{side}_gross_sharpe": "gross_SR",
+                f"{side}_net_sharpe": "net_SR", f"{side}_net_max_dd": "net_maxDD",
+                f"{side}_turnover": "turnover", f"{side}_breakeven_bps": "breakeven_bps"}
+        print(f"\n  {side}")
+        print(main_cost[list(cols)].rename(columns=cols).round(3).to_string())
+
+    print("\n  long_only vs equal-weight universe (net)")
+    print(main_cost[["long_only_excess_ann_return", "long_only_tracking_error", "long_only_info_ratio"]]
+          .rename(columns=lambda c: c.replace("long_only_", "")).round(3).to_string())
+    b = main_cost.iloc[0]
+    print(f"\n  equal-weight universe benchmark: ann_return {b['benchmark_ann_return']:.3f}, "
+          f"ann_vol {b['benchmark_ann_vol']:.3f}, sharpe {b['benchmark_sharpe']:.3f}, max_dd {b['benchmark_max_dd']:.3f}, "
+          f"daily turnover {b['benchmark_turnover']:.4f}")
+
+    print("\nNET SHARPE by cost (bps per side)")
+    for side in ["long_short", "long_only"]:
+        print(f"\n  {side}")
+        print(bt_table.pivot(index="alpha", columns="cost_bps", values=f"{side}_net_sharpe").round(3).to_string())
 
 
 if __name__ == "__main__":

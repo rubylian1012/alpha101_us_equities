@@ -182,3 +182,33 @@ tradable universe that day.
 - **Price-level exposure.** Mean daily rank correlation between the signal
   and the as-traded share price, to catch alphas that are really a
   "cheap stock" bet.
+
+## Backtest method
+
+`src/backtest.py`; results in `reports/backtest_summary.csv`.
+
+- **Timing.** Signal at the close of day t, trade at the open of t+1, hold
+  until the open of t+2, rebalance daily.
+- **(a) Long-short:** +$1 equally over the top quintile (Q5), -$1 over the
+  bottom quintile (Q1). Dollar neutral, so it isolates the signal from the
+  market's direction. This measures signal quality.
+- **(b) Long-only:** +$1 equally over Q5, compared with an equal-weighted
+  portfolio of the whole universe. Many investors cannot short (or shorting
+  is expensive), so this is the practical question: does holding the top
+  quintile beat simply holding everything?
+- **Costs.** `COST_BPS` per side (default 5 bps for commission and slippage)
+  on traded value, with 0 and 10 bps as sensitivity checks. Turnover is the
+  sum of |target weight - yesterday's weight after it drifted with prices|.
+  Fully replacing a $1 book costs turnover 2 (sell $1, buy $1).
+- **Breakeven cost** = average gross return / average turnover: the cost per
+  side at which the net return would be zero.
+- **Statistics.** Annualized return (mean daily return x 252), volatility,
+  Sharpe (mean / std x sqrt(252)), maximum drawdown of the compounded equity
+  curve. No risk-free rate is subtracted; this overstates long-only Sharpe
+  ratios in years with high interest rates. The benchmark is shown before
+  costs; its own rebalancing turnover is reported and is small.
+- **Missing prices.** A held stock with no next-day price earns 0 that day.
+  It is not dropped in advance, since knowing a price will be missing would
+  be look-ahead.
+- **Simplifications:** no short-borrow fees, no market impact beyond the flat
+  cost, no capacity limits, fills exactly at the open price.
