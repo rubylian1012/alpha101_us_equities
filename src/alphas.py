@@ -20,7 +20,7 @@ Affected alphas: #3, #4, #12, #13, #42, and #101 (its +.001 is in dollars).
 
 import numpy as np
 
-from src.operators import correlation, covariance, delta, log, rank, sign, ts_rank
+from src.operators import correlation, covariance, delay, delta, log, rank, sign, ts_rank
 
 
 def pit_price(p, field):
@@ -130,6 +130,19 @@ ALPHAS = {
     2: alpha002, 3: alpha003, 4: alpha004, 6: alpha006, 12: alpha012,
     13: alpha013, 33: alpha033, 42: alpha042, 54: alpha054, 101: alpha101,
 }
+
+
+def reversal_control(p):
+    """NOT from the paper. Control signal for the publication-decay test.
+
+    Classic 5-day reversal: buy last week's losers, -(close / delay(close, 5) - 1).
+    Documented in academic work since 1990 (Jegadeesh 1990, Lehmann 1990), so
+    its performance should not depend on the 2016 publication of this paper.
+    If it decays after 2016 just like the alphas, the decline is more likely
+    market-wide than caused by the paper.
+    """
+    c = p["close"]
+    return -1 * (c / delay(c, 5) - 1)
 
 
 def compute_all(p):

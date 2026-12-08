@@ -212,3 +212,48 @@ tradable universe that day.
   be look-ahead.
 - **Simplifications:** no short-borrow fees, no market impact beyond the flat
   cost, no capacity limits, fills exactly at the open price.
+
+## Publication decay test
+
+The paper was posted in January 2016. We compare each alpha before
+(2010-2015) and after (2016-2026), using the 1-day open-to-open rank IC and
+the 5 bps backtests. Results: `reports/decay_summary.csv` and the figure below.
+
+![Rolling 1-year rank IC](reports/rolling_ic.png)
+
+Design choices:
+
+- **The pre-period is split** into 2010-2013 (the paper's own sample, per its
+  Section 3) and 2014-2015 (before publication, outside the paper's sample).
+  An alpha that was strong in 2010-2013 but already weak in 2014-2015 looks
+  more like *selection* (the authors published what worked in their sample)
+  than like decay caused by publication.
+- **Control signal.** A classic 5-day reversal (buy last week's losers),
+  documented in academic work since 1990 and not from this paper. If the
+  control changes after 2016 as much as the alphas do, the change is more
+  likely market-wide.
+- **Test of the change.** t-stat of (mean IC after - mean IC before) with
+  Newey-West standard errors. With 10 alphas tested, some |t| > 2 is expected
+  by chance, so we also apply a Bonferroni threshold (|t| > 2.807 for 10 tests
+  at 5%, computed in `run_all.py`).
+
+What a drop after 2016 can and cannot tell us. A lower IC after publication
+is *consistent with* investors trading the published formulas away, but the
+same pattern could come from:
+
+- **Market regime changes:** 2016-2026 includes the 2020 crash, zero rates
+  then fast hikes, and the rise of retail and options-driven trading, all of
+  which change how short-term price moves reverse or continue.
+- **Lower trading costs and more competition in general:** commission-free
+  trading and more systematic funds compete away short-term signals whether
+  or not they appear in a paper. Many of these signals were likely known to
+  practitioners before 2016 (they were in production at WorldQuant).
+- **Selection in the paper:** the authors chose alphas that worked in their
+  2010-2013 sample, so some pre-2016 strength is in-sample luck that would
+  have faded anyway.
+- **Survivorship bias that changes over time:** our universe is today's
+  S&P 500, so the earlier years contain more "future winners" that were small
+  at the time, while recent years are closer to the real index.
+
+Publication cannot be isolated from these with one market and one date; the
+control signal helps but does not prove causation.

@@ -9,12 +9,14 @@ import random
 
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 
 from src import config
-from src.alphas import compute_all
+from src.alphas import compute_all, reversal_control
 from src.data import ROOT, build_panels, summarize
-from src.backtest import backtest_all
-from src.evaluate import evaluate_all
+from src.backtest import backtest_all, backtest_alpha
+from src.evaluate import evaluate_all, forward_returns, ic_difference_t, period_comparison, rank_ic
+from src.plots import rolling_ic_grid
 
 REPORTS = ROOT / "reports"
 
@@ -82,6 +84,56 @@ def main():
     for side in ["long_short", "long_only"]:
         print(f"\n  {side}")
         print(bt_table.pivot(index="alpha", columns="cost_bps", values=f"{side}_net_sharpe").round(3).to_string())
+
+    # Stage 6: publication decay
+    periods = {"2010-2013": ("2010", "2013"), "2014-2015": ("2014", "2015"),
+               "pre 2010-2015": ("2010", "2015"), "post 2016-2026": ("2016", "2026")}
+    control = reversal_control(panels).where(panels["universe"])
+    fwd1 = forward_returns(panels, 1, "open")
+    daily_ic["control"] = rank_ic(control, fwd1)
+    bt_at_cost = {k: bt_daily[(k, config.COST_BPS)] for k in alphas}
+    bt_at_cost["control"] = backtest_alpha(control, panels, config.COST_BPS, fwd1)
+
+    decay_rows = []
+    for k in list(alphas) + ["control"]:
+        comp = period_comparison(daily_ic[k], bt_at_cost[k], periods)
+        pre, post = daily_ic[k].loc["2010":"2015"], daily_ic[k].loc["2016":"2026"]
+        row = {"alpha": k}
+        for period in comp.index:
+            for col in comp.columns:
+                row[f"{col}|{period}"] = comp.loc[period, col]
+        row["ic_change_t"] = ic_difference_t(pre, post)
+        decay_rows.append(row)
+    decay = pd.DataFrame(decay_rows).set_index("alpha")
+    decay.to_csv(REPORTS / "decay_summary.csv", float_format="%.6f")
+
+    def view(metric):
+        return decay[[f"{metric}|{p}" for p in periods]].rename(columns=lambda c: c.split("|")[1])
+
+    print("\nPUBLICATION DECAY ('control' = 5-day reversal, known since 1990, not from the paper)")
+    print("\n  mean rank IC (1-day open-to-open)")
+    print(view("mean_ic").assign(change_t_stat=decay["ic_change_t"]).round(4).to_string())
+    # Multiple testing: with 10 alphas, some |t| > 2 appear by luck. Bonferroni
+    # keeps the chance of ANY false positive at 5% by testing each at 5% / 10.
+    n_tests = len(alphas)
+    t_crit = norm.ppf(1 - 0.05 / 2 / n_tests)
+    changed = decay.loc[list(alphas), "ic_change_t"]
+    print(f"\n  Bonferroni critical |t| for {n_tests} tests at 5%: {t_crit:.3f}")
+    print(f"  alphas with |change t| > 2:      {list(changed[changed.abs() > 2].index)}")
+    print(f"  alphas with |change t| > {t_crit:.2f}:   {list(changed[changed.abs() > t_crit].index)}")
+
+    print("\n  annualized ICIR")
+    print(view("icir_ann").round(3).to_string())
+    print(f"\n  long-short Sharpe, gross")
+    print(view("ls_gross_sharpe").round(3).to_string())
+    print(f"\n  long-short Sharpe, net of {config.COST_BPS} bps")
+    print(view("ls_net_sharpe").round(3).to_string())
+    print(f"\n  long-only information ratio vs equal-weight universe, net of {config.COST_BPS} bps")
+    print(view("lo_excess_ir_net").round(3).to_string())
+
+    ic_plot = daily_ic.rename(columns=lambda k: "Control: 5-day reversal" if k == "control" else f"Alpha #{k}")
+    rolling_ic_grid(ic_plot, REPORTS / "rolling_ic.png")
+    print(f"\nSaved {REPORTS / 'rolling_ic.png'}")
 
 
 if __name__ == "__main__":

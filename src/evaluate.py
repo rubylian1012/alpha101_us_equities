@@ -164,3 +164,39 @@ def evaluate_all(alphas, p):
         extras[k] = extra
         daily_ic[k] = rank_ic(signal, fwd_cache[("open", 1)])   # kept for plots / decay test
     return pd.concat(ic_tables, ignore_index=True), pd.DataFrame(extras).T, pd.DataFrame(daily_ic)
+
+
+# ---------------------------------------------------------------- publication decay (Stage 6)
+
+def ic_difference_t(pre, post, lags=1):
+    """t-stat for "mean IC after minus mean IC before", Newey-West standard errors.
+
+    The two periods do not overlap, so the variance of the difference is the
+    sum of the two variances of the means.
+    """
+    se = [abs(x.dropna().mean() / newey_west_t(x, lags)) for x in (pre, post)]
+    return (post.dropna().mean() - pre.dropna().mean()) / np.sqrt(se[0] ** 2 + se[1] ** 2)
+
+
+def period_comparison(daily_ic, bt, periods):
+    """Signal and portfolio statistics of one alpha in each period.
+
+    daily_ic: daily 1-day open-to-open rank IC
+    bt:       backtest_alpha() output at the chosen cost level
+    periods:  {label: (first year, last year)}
+    """
+    rows = {}
+    for label, (a, b) in periods.items():
+        ic = daily_ic.loc[a:b].dropna()
+        ls = bt["long_short"].loc[a:b]
+        active = (bt["long_only"]["net"] - bt["benchmark"]).loc[a:b].dropna()
+        rows[label] = {
+            "mean_ic": ic.mean(),
+            "icir_ann": ic.mean() / ic.std() * np.sqrt(252),
+            "t_stat_nw": newey_west_t(ic, lags=1),
+            "ls_gross_sharpe": ls["gross"].mean() / ls["gross"].std() * np.sqrt(252),
+            "ls_net_sharpe": ls["net"].mean() / ls["net"].std() * np.sqrt(252),
+            "lo_excess_ir_net": active.mean() / active.std() * np.sqrt(252),
+            "n_days": len(ic),
+        }
+    return pd.DataFrame(rows).T
