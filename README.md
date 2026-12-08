@@ -150,3 +150,35 @@ Notes:
 - Across all pairs the mean daily rank correlation is 0.053 (mean absolute
   value 0.167). #3 and #6 (0.54) are similar, as are #33, #42 and #54.
 - Formulas with a division by zero (e.g. #54 when high = low) give NaN.
+
+## Evaluation method
+
+`src/evaluate.py`, run by `python run_all.py` (results in `reports/ic_summary.csv`
+and `reports/quintiles_turnover.csv`). Signals are evaluated only on stocks in the
+tradable universe that day.
+
+- **Timing.** The signal on day t uses data up to the close of day t.
+  - *Primary* forward return: buy at the open of t+1, sell at the open of t+1+h.
+    This is what can actually be traded after seeing day t's close.
+  - *Comparison*: close of t to close of t+h. This assumes trading at the same
+    close used to compute the signal, which is not really possible (the paper's
+    "delay-0" setting). The gap between the two is the overnight move from
+    close t to open t+1, which a next-open trader cannot capture. Short-term
+    reversal signals often earn much of their return in that overnight move.
+- **Rank IC.** Each day, the Spearman correlation across stocks between the
+  signal and the forward return, for h = 1, 5 and 10 days. Reported: mean IC,
+  IC standard deviation, ICIR (mean / std, and times sqrt(252) annualized),
+  t-stat, share of days with positive IC.
+- **Two t-stats.** The plain t-stat (ICIR x sqrt(number of days)) assumes
+  daily ICs are independent. For h = 5 or 10 they are not: consecutive days
+  share most of their return window. We also report a Newey-West t-stat
+  (lags = h), which accounts for this autocorrelation and is the one to trust
+  for multi-day horizons.
+- **Quintiles.** Each day, stocks are split into 5 equal groups by signal.
+  We report the average next-day (open-to-open) return of each group, and the
+  long-short spread Q5 minus Q1.
+- **Turnover.** Average daily fraction of the top (and bottom) quintile's
+  stocks that were not in it the day before.
+- **Price-level exposure.** Mean daily rank correlation between the signal
+  and the as-traded share price, to catch alphas that are really a
+  "cheap stock" bet.
