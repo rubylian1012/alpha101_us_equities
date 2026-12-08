@@ -3,9 +3,26 @@
 Output: wide DataFrames (index = trading date, columns = ticker), cached as
 parquet in data/clean/<universe>/.
 
-Prices come from yfinance with auto_adjust=True: open/high/low/close are
-adjusted for splits AND dividends, and volume is split adjusted (checked on
-AAPL's 7-for-1 split, 2014-06-09: no jump in price or volume).
+Two kinds of prices, for two kinds of operations:
+
+* ADJUSTED prices (open/high/low/close/vwap panels): adjusted for splits and
+  dividends, volume adjusted for splits. Use these for anything that compares
+  a stock with its own past (returns, delta, ts_corr...). Without adjustment a
+  2-for-1 split would look like a 50% crash.
+
+* POINT-IN-TIME (as-traded) prices: what the price actually was on that day.
+  Use these when comparing price LEVELS across stocks on one day (rank(close)).
+  Adjusted prices would leak the future here: NVDA's adjusted 2012 price is
+  $0.27 only because it split 4-for-1 in 2021 and 10-for-1 in 2024, so in 2012
+  it would wrongly rank as the cheapest stock in the index.
+
+  as-traded price  = adjusted price  * price_factor
+  as-traded volume = adjusted volume / split_factor
+
+How we get them from Yahoo (checked on AAPL, 2014-06-05): Yahoo's "Close" is
+split-adjusted ($23.12) and "Adj Close" is split- and dividend-adjusted. The
+as-traded close is Close times the product of all splits AFTER that day:
+23.12 * 7 (2014) * 4 (2020) = $647, the real close.
 """
 
 import io
@@ -27,7 +44,8 @@ CLEAN_DIR = ROOT / "data" / "clean" / config.UNIVERSE  # one parquet per field
 UNIVERSE_FILE = ROOT / f"universe_{config.UNIVERSE}.csv"
 
 FIELDS = ["open", "high", "low", "close", "volume"]
-PANEL_NAMES = FIELDS + ["vwap", "universe"]
+PANEL_NAMES = FIELDS + ["vwap", "price_factor", "split_factor", "universe"]
+RAW_COLUMNS = ["open", "high", "low", "close", "adj_close", "volume", "splits"]
 
 
 # ---------------------------------------------------------------- universe
@@ -56,22 +74,39 @@ def get_constituents():
 def download_batch(tickers):
     """Download one batch with yfinance and cache each ticker separately.
 
+    We download UNADJUSTED bars plus split events (actions=True) and do the
+    adjustment ourselves. We download up to today, not just to END: Yahoo
+    adjusts history for every split up to today, so we need those splits too
+    to undo the adjustment. Data after END is dropped in build_panels().
+
     Returns the list of tickers that came back with no data at all.
     """
-    end_exclusive = (pd.Timestamp(config.END) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-    df = yf.download(tickers, start=config.START, end=end_exclusive, auto_adjust=True,
+    df = yf.download(tickers, start=config.START, auto_adjust=False, actions=True,
                      group_by="ticker", progress=False, threads=True)
     failed = []
     for t in tickers:
         sub = df[t] if t in df.columns.get_level_values(0) else pd.DataFrame()
-        sub = sub.dropna(how="all")
+        sub = sub.dropna(subset=["Close"])
         if sub.empty:
             failed.append(t)   # not cached, so a rerun will try again
             continue
-        sub = sub.rename(columns=str.lower)[FIELDS]
+        sub = sub.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close",
+                                  "Adj Close": "adj_close", "Volume": "volume",
+                                  "Stock Splits": "splits"})[RAW_COLUMNS]
         sub.index.name = "date"
         sub.to_parquet(RAW_DIR / f"{t}.parquet")
     return failed
+
+
+def future_split_factor(splits):
+    """For each day t: product of all split ratios strictly AFTER t (1 if none).
+
+    Yahoo records a split on its ex-date, the first day the price trades
+    post-split, so that day's price is already in post-split units.
+    """
+    ratio = splits.fillna(0).replace(0, 1.0)            # 0 means "no split that day"
+    including_today = ratio[::-1].cumprod()[::-1]        # product over dates >= t
+    return including_today / ratio                       # product over dates > t
 
 
 def download_all(tickers):
@@ -101,10 +136,24 @@ def build_panels(force=False):
     ok = [t for t in tickers if (RAW_DIR / f"{t}.parquet").exists()]
     raw = {t: pd.read_parquet(RAW_DIR / f"{t}.parquet") for t in ok}
 
+    def wide(field):
+        return pd.DataFrame({t: raw[t][field] for t in ok}).sort_index()
+
+    # Adjustment factors, computed on the full download (including any splits
+    # after END) before cutting the sample at END.
+    split_factor = pd.DataFrame({t: future_split_factor(raw[t]["splits"]) for t in ok}).sort_index()
+    div_factor = wide("adj_close") / wide("close")   # Yahoo's dividend adjustment (<= 1)
+
     p = {}
-    for f in FIELDS:
-        p[f] = pd.DataFrame({t: raw[t][f] for t in ok}).sort_index()
-    # Keep only dates on which at least one stock traded (drops any empty rows).
+    for f in ["open", "high", "low", "close"]:
+        p[f] = wide(f) * div_factor        # split-adjusted * dividend factor = fully adjusted
+    p["volume"] = wide("volume")           # Yahoo volume is already split-adjusted
+    # Factor that turns a fully adjusted price back into the as-traded price.
+    p["price_factor"] = split_factor / div_factor
+    p["split_factor"] = split_factor
+
+    # Keep dates in [START, END] on which at least one stock traded.
+    p = {f: df.loc[config.START:config.END] for f, df in p.items()}
     days = p["close"].dropna(how="all").index
     p = {f: df.loc[days] for f, df in p.items()}
 
@@ -128,7 +177,9 @@ def build_panels(force=False):
     # available. We use the typical price as a proxy (see README).
     p["vwap"] = (p["high"] + p["low"] + p["close"]) / 3
 
-    p["universe"] = tradable_universe(p["close"], p["volume"])
+    # Liquidity screen on true dollar volume: as-traded price * as-traded shares.
+    dollar_volume = (p["close"] * p["price_factor"]) * (p["volume"] / p["split_factor"])
+    p["universe"] = tradable_universe(p["close"], dollar_volume)
 
     CLEAN_DIR.mkdir(parents=True, exist_ok=True)
     for n in PANEL_NAMES:
@@ -137,15 +188,10 @@ def build_panels(force=False):
     return p, failed
 
 
-def tradable_universe(close, volume):
-    """Boolean panel: which stocks can be traded on day t (uses data up to t only).
-
-    Dollar volume uses adjusted prices, so it is slightly understated in early
-    years for dividend payers; for S&P 500 stocks the $5M floor is far below
-    normal trading, so this only bites on new or very thin listings.
-    """
+def tradable_universe(close, dollar_volume):
+    """Boolean panel: which stocks can be traded on day t (uses data up to t only)."""
     history = close.notna().cumsum()
-    dollar_vol = (close * volume).rolling(20, min_periods=config.MIN_HISTORY_DAYS).median()
+    dollar_vol = dollar_volume.rolling(20, min_periods=config.MIN_HISTORY_DAYS).median()
     return close.notna() & (history >= config.MIN_HISTORY_DAYS) & (dollar_vol >= config.MIN_DOLLAR_VOLUME)
 
 
