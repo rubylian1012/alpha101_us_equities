@@ -20,6 +20,7 @@ SHADE = "#efeee9"
 
 def _style(ax):
     ax.set_facecolor(SURFACE)
+    ax.set_axisbelow(True)   # gridlines behind the data
     ax.grid(axis="y", color=GRID, linewidth=0.8)
     ax.tick_params(which="both", colors=TEXT_2, labelsize=8, length=0)
     for side in ["top", "right", "left"]:
@@ -106,5 +107,42 @@ def equity_curve(strategy, benchmark, path, split_date, strategy_label, benchmar
 
     fig.text(0.01, 0.985, title, ha="left", va="top", fontsize=13, color=TEXT, fontweight="bold")
     fig.tight_layout(rect=(0, 0, 0.86, 0.95))
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def quintile_bars(per_alpha, path):
+    """Small multiples: mean next-day (open-to-open) return of each quintile, in bps.
+
+    One panel per alpha, shared y-axis starting at 0. The dashed line is the
+    average of the five quintiles, so you can see which groups beat the average.
+    """
+    q = per_alpha[["q1", "q2", "q3", "q4", "q5"]].astype(float) * 1e4
+    n = len(q)
+    ncols = 5
+    nrows = int(np.ceil(n / ncols))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(13, 2.9 * nrows), sharey=True)
+    fig.patch.set_facecolor(SURFACE)
+    axes = axes.ravel()
+    x = np.arange(1, 6)
+    for ax, (alpha, row) in zip(axes, q.iterrows()):
+        _style(ax)
+        ax.bar(x, row.values, width=0.8, color=SERIES, edgecolor=SURFACE, linewidth=2)
+        ax.axhline(row.mean(), color=TEXT_2, linewidth=1, linestyle=(0, (4, 3)))
+        ax.set_xticks(x, [f"Q{i}" for i in x])
+        # Same number as the tables: the average of the daily Q5 - Q1 spread.
+        spread = float(per_alpha.loc[alpha, "ls_spread"]) * 1e4
+        ax.set_title(f"Alpha #{alpha}", loc="left", fontsize=10, color=TEXT, fontweight="bold")
+        ax.text(0.02, 0.97, f"Q5-Q1: {spread:+.2f} bps/day", transform=ax.transAxes, fontsize=8,
+                color=TEXT_2, va="top")
+    for ax in axes[n:]:
+        ax.set_visible(False)
+    axes[0].set_ylabel("Mean daily return (bps)", fontsize=9, color=TEXT_2)
+    axes[ncols].set_ylabel("Mean daily return (bps)", fontsize=9, color=TEXT_2)
+    fig.text(0.01, 0.985, "Next-day return by signal quintile (open-to-open, before costs)", ha="left",
+             va="top", fontsize=13, color=TEXT, fontweight="bold")
+    fig.text(0.01, 0.93, "Q1 = lowest signal, Q5 = highest. Dashed line: average of the five quintiles. "
+             "A working alpha rises from Q1 to Q5.", ha="left", va="top", fontsize=8.5, color=TEXT_2)
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)

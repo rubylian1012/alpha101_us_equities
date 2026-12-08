@@ -222,3 +222,13 @@ def composite(alphas, selected, universe, clip=3.0):
     total = sum(z.fillna(0) for z in zs)
     count = sum(z.notna().astype(int) for z in zs)
     return (total / count).where(count > 0)
+
+
+# One-line description of each alpha, used in the results tables.
+ALPHA_IDEAS = {
+    2: "Volume-price divergence", 3: "Price-volume divergence (cross-section)",
+    4: "Short-term reversal", 6: "Price-volume divergence (own history)",
+    12: "1-day reversal, volume-confirmed", 13: "Price-volume co-movement",
+    33: "Intraday reversal", 42: "Late-day reversal (delay-0)",
+    54: "Close-location reversal (delay-0)", 101: "Intraday momentum",
+}

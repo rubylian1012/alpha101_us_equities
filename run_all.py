@@ -12,12 +12,13 @@ import pandas as pd
 from scipy.stats import norm
 
 from src import config
-from src.alphas import composite, compute_all, reversal_control
+from src.alphas import ALPHA_IDEAS, composite, compute_all, reversal_control
 from src.data import ROOT, build_panels, summarize
 from src.backtest import backtest_all, backtest_alpha
 from src.evaluate import (evaluate_all, forward_returns, ic_difference_t, period_comparison, rank_ic,
                           select_alphas)
-from src.plots import equity_curve, rolling_ic_grid
+from src.plots import equity_curve, quintile_bars, rolling_ic_grid
+from src.report import composite_table, results_markdown, summary_table, update_readme
 
 REPORTS = ROOT / "reports"
 
@@ -137,6 +138,8 @@ def main():
     selected, is_stats = select_alphas(daily_ic[list(alphas)], config.IN_SAMPLE_END, config.SELECT_MIN_ICIR)
     print(f"\nCOMPOSITE: selection on {config.START[:4]}-{config.IN_SAMPLE_END[:4]} only "
           f"(mean IC > 0 and annualized ICIR >= {config.SELECT_MIN_ICIR})")
+    # Out-of-sample IC of each alpha, computed AFTER selection, for reporting only.
+    is_stats["oos_mean_ic (not used)"] = daily_ic[list(alphas)].loc[oos_start:].mean()
     print(is_stats.round(4).to_string())
     print(f"  selected: {selected}")
 
@@ -180,6 +183,20 @@ def main():
     ic_plot = daily_ic.rename(columns=lambda k: "Control: 5-day reversal" if k == "control" else f"Alpha #{k}")
     rolling_ic_grid(ic_plot, REPORTS / "rolling_ic.png")
     print(f"\nSaved {REPORTS / 'rolling_ic.png'}")
+
+    # Stage 8: report. Tables are written from the results above, never by hand.
+    quintile_bars(per_alpha, REPORTS / "quintile_returns.png")
+    md = results_markdown(ic_table, per_alpha, bt_table, decay, comp, selected, is_stats, config.COST_BPS,
+                          ALPHA_IDEAS)
+    (REPORTS / "results.md").write_text(md + "\n")
+    readme_block = ("### All alphas (full sample 2010-2026)\n\n"
+                    + summary_table(ic_table, per_alpha, bt_table, decay, config.COST_BPS, ALPHA_IDEAS)
+                    + "\n\n### Composite: selected on 2010-2018, tested on 2019-2026\n\n"
+                    + f"Selected alphas: {', '.join(f'#{k}' for k in selected)}. "
+                    + "\"all 10\" averages every alpha with no selection.\n\n"
+                    + composite_table(comp, config.COST_BPS))
+    update_readme(ROOT / "README.md", readme_block)
+    print(f"Saved {REPORTS / 'quintile_returns.png'}, {REPORTS / 'results.md'}; README tables updated")
 
 
 if __name__ == "__main__":
