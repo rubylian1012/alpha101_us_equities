@@ -10,8 +10,48 @@ test of whether they decayed after the paper was published. *Work in progress.*
 |---|---|
 | Universe | S&P 500 members as of the snapshot in `universe_sp500.csv` (scraped from Wikipedia). Configurable in `src/config.py` (`UNIVERSE = "tsx"` for the S&P/TSX Composite). |
 | Period | 2010-01-01 to 2026-11-30, daily |
-| Source | yfinance with `auto_adjust=True`: open/high/low/close adjusted for splits and dividends; volume split-adjusted |
+| Source | yfinance unadjusted bars, `Adj Close` and split events; adjustment done in `src/data.py` (see below) |
 | Storage | Wide DataFrames (index = date, columns = ticker), cached as parquet in `data/` (not committed) |
+
+### Adjusted vs as-traded prices (avoiding a hidden look-ahead)
+
+Adjusted prices are needed to compare a stock with its own past: without
+them, a 2-for-1 split looks like a 50% crash. But adjusted prices are
+rescaled using splits that happen *later*. On 2012-06-01, NVDA's adjusted
+close is **$0.27** (it really traded at **$11.98**) because of its 2021 and 2024
+splits. Ranking price levels across stocks with adjusted data would therefore
+make NVDA the cheapest stock in the S&P 500 in 2012, which uses information
+nobody had in 2012.
+
+So the pipeline keeps two views of each price:
+
+- **adjusted** (splits and dividends), for anything that compares a stock with
+  its own history (returns, `delta`, `ts_corr`, ...);
+- **as-traded** (point-in-time), for anything that compares price or volume
+  *levels* across stocks on one day (`rank(close)`, `rank(volume)`, dollar
+  price changes). As-traded price = Yahoo's split-adjusted close times the
+  product of all splits after that day. Checks: AAPL 2014-06-05 gives $647.35
+  and NVDA 2024-06-07 gives $1,208.88, both matching the actual closes.
+
+`tests/test_alphas.py` simulates a 10-for-1 split on the last day and checks
+that no earlier alpha value changes. This test also caught a subtle case:
+Alpha #101's `+ .001` is in dollars, so it is only negligible at as-traded prices.
+
+How much this matters (mean daily rank correlation between the as-traded and
+the naive adjusted-price version of each alpha; reproduced by `python -m src.alphas`):
+
+| Alpha | All years | 2010-2015 | 2021-2026 |
+|---|---|---|---|
+| #3  | 0.736 | 0.681 | 0.807 |
+| #4  | 0.717 | 0.665 | 0.789 |
+| #12 | 0.972 | 0.955 | 0.989 |
+| #13 | 0.717 | 0.665 | 0.782 |
+| #42 | 0.859 | 0.765 | 0.957 |
+| #101 | 1.000 | 1.000 | 1.000 |
+
+The naive version distorts three alphas substantially, and the distortion is
+larger in early years (more future splits to leak). That would bias the
+before/after-2016 decay comparison.
 
 ### Cleaning
 
@@ -29,7 +69,8 @@ test of whether they decayed after the paper was published. *Work in progress.*
   news (earnings, drug trials, the March 2020 oil crash). They are kept.
   The exclusions are listed with reasons in `src/config.py`.
 - **Tradable universe:** on day t a stock is included only if it has at least
-  20 days of history and its 20-day median dollar volume is at least $5M.
+  20 days of history and its 20-day median dollar volume (as-traded price times
+  as-traded shares) is at least $5M.
   This removes new listings and thin "when-issued" trading before spin-offs
   (e.g. LITE in 2015, HONA in 2026). Alphas are computed on all data, but
   evaluation only uses stocks inside the universe on that day.
@@ -58,8 +99,6 @@ behave differently from the paper's version.
 - **Corporate actions.** Yahoo's adjustment for spin-offs is not always
   correct (see DHR). We checked gaps above 25% by hand, but smaller errors
   may remain.
-- **Dividend-adjusted prices** make early-year dollar volumes slightly too
-  low, which only matters for the liquidity screen's $5M floor.
 
 ## Operators
 
@@ -77,3 +116,37 @@ signedpower, sign, log, abs, adv. Conventions where the paper is silent:
 `tests/test_operators.py` checks each operator against hand-computed values,
 and checks that no time-series operator looks ahead: changing the last two
 days of input must not change any earlier output. Run `python -m pytest -q`.
+
+## Alphas
+
+Ten alphas from Appendix A of the paper that need no industry data. Formulas
+are copied from the paper (arXiv:1601.00991v3) into each function's docstring
+in `src/alphas.py`. A higher value means a higher expected return.
+
+| # | Formula (paper) | Idea |
+|---|---|---|
+| 2 | `-1 * correlation(rank(delta(log(volume), 2)), rank(((close - open) / open)), 6)` | Volume-price divergence |
+| 3 | `-1 * correlation(rank(open), rank(volume), 10)` | Price-volume divergence (cross-sectional levels) |
+| 4 | `-1 * Ts_Rank(rank(low), 9)` | Short-term reversal |
+| 6 | `-1 * correlation(open, volume, 10)` | Price-volume divergence (own history) |
+| 12 | `sign(delta(volume, 1)) * (-1 * delta(close, 1))` | One-day reversal, confirmed by volume |
+| 13 | `-1 * rank(covariance(rank(close), rank(volume), 5))` | Price-volume co-movement |
+| 33 | `rank((-1 * ((1 - (open / close))^1)))` | Intraday reversal |
+| 42 | `rank((vwap - close)) / rank((vwap + close))` | Late-day mean reversion (paper: delay-0) |
+| 54 | `(-1 * ((low - close) * (open^5))) / ((low - high) * (close^5))` | Close-location reversal (paper: delay-0) |
+| 101 | `(close - open) / ((high - low) + .001)` | Intraday momentum (paper: delay-1) |
+
+Notes:
+
+- **Delay-0 alphas.** The paper (footnote 11) says #42 and #54 are meant to
+  be traded at the close of the same day. We trade every alpha at the next
+  open, so these two may look weaker than in the paper.
+- **The paper's own sample (Jan 2010 to Dec 2013) is inside our pre-2016
+  period.** If the authors chose alphas that worked then, pre-publication
+  results partly reflect their selection, not only the market.
+- **#33 and #101 are near opposites** (mean daily rank correlation -0.94):
+  both look at today's open-to-close move, but #33 bets on reversal and #101
+  on continuation.
+- Across all pairs the mean daily rank correlation is 0.053 (mean absolute
+  value 0.167). #3 and #6 (0.54) are similar, as are #33, #42 and #54.
+- Formulas with a division by zero (e.g. #54 when high = low) give NaN.
