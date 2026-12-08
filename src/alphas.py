@@ -196,3 +196,29 @@ if __name__ == "__main__":
 
     print("\nCorrelation of as-traded vs naive adjusted-price version (1.0 = no difference):")
     print(split_leak_check(p).round(3).to_string())
+
+
+# ---------------------------------------------------------------- composite (Stage 7)
+
+def zscore(x, clip=3.0):
+    """Cross-sectional z-score on each day: (x - mean) / std across stocks, clipped.
+
+    Puts alphas with very different units (dollars, correlations, ranks) on
+    one scale so they can be averaged. Clipping stops a few extreme values
+    (e.g. #12's dollar changes on expensive stocks) from dominating.
+    """
+    z = x.sub(x.mean(axis=1), axis=0).div(x.std(axis=1), axis=0)
+    return z.clip(-clip, clip)
+
+
+def composite(alphas, selected, universe, clip=3.0):
+    """Equal-weight average of the z-scored selected alphas, stock by stock.
+
+    z-scores are computed only over stocks in the tradable universe that day.
+    A stock missing one alpha gets the average of the alphas it has.
+    Uses only same-day cross-sectional information, so nothing is fitted over time.
+    """
+    zs = [zscore(alphas[k].where(universe), clip) for k in selected]
+    total = sum(z.fillna(0) for z in zs)
+    count = sum(z.notna().astype(int) for z in zs)
+    return (total / count).where(count > 0)

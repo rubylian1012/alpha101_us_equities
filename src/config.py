@@ -60,3 +60,9 @@ COST_BPS_GRID = [0, 5, 10]       # sensitivity analysis
 
 # ---------------------------------------------------------------- misc
 SEED = 42
+
+# ---------------------------------------------------------------- composite (Stage 7)
+# An alpha enters the composite if, IN SAMPLE ONLY, its mean 1-day rank IC is
+# positive and its annualized ICIR is at least this value.
+SELECT_MIN_ICIR = 0.5
+ZSCORE_CLIP = 3.0                # clip cross-sectional z-scores at +-3 to limit outliers

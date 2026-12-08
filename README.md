@@ -257,3 +257,27 @@ same pattern could come from:
 
 Publication cannot be isolated from these with one market and one date; the
 control signal helps but does not prove causation.
+
+## Composite with an out-of-sample test
+
+In sample: 2010 to 2018. Out of sample: 2019 to 2026-11. Results:
+`reports/composite_summary.csv` and the figure below.
+
+- **Selection uses in-sample data only.** An alpha is included if its
+  2010-2018 mean 1-day rank IC is positive and its annualized ICIR is at least
+  0.5 (`SELECT_MIN_ICIR` in `src/config.py`). The project brief said "positive
+  net IC"; IC is a before-cost measure, and requiring a positive *net* Sharpe
+  would have selected nothing (see the backtest), so the rule is on IC and
+  ICIR. A test checks that flipping the sign of every out-of-sample IC does not
+  change the selection.
+- **Combination.** Each selected alpha is z-scored across stocks each day
+  (clipped at +-3 so a few extreme values, e.g. #12's dollar changes on
+  expensive stocks, cannot dominate) and the z-scores are averaged. Nothing
+  is fitted over time.
+- **No sign flipping.** Alphas with negative in-sample IC are dropped, not
+  reversed; flipping would be one more choice fitted to the data.
+- **Comparison: all 10 alphas, unselected.** If selection adds value, the
+  selected composite should beat this out of sample.
+- Portfolios and costs are the same as in the backtest section.
+
+![Composite equity curve](reports/composite_equity.png)

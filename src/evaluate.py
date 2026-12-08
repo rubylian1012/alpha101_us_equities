@@ -189,6 +189,8 @@ def period_comparison(daily_ic, bt, periods):
     for label, (a, b) in periods.items():
         ic = daily_ic.loc[a:b].dropna()
         ls = bt["long_short"].loc[a:b]
+        lo = bt["long_only"].loc[a:b]
+        bench = bt["benchmark"].loc[a:b]
         active = (bt["long_only"]["net"] - bt["benchmark"]).loc[a:b].dropna()
         rows[label] = {
             "mean_ic": ic.mean(),
@@ -197,6 +199,29 @@ def period_comparison(daily_ic, bt, periods):
             "ls_gross_sharpe": ls["gross"].mean() / ls["gross"].std() * np.sqrt(252),
             "ls_net_sharpe": ls["net"].mean() / ls["net"].std() * np.sqrt(252),
             "lo_excess_ir_net": active.mean() / active.std() * np.sqrt(252),
+            "lo_net_sharpe": lo["net"].mean() / lo["net"].std() * np.sqrt(252),
+            "lo_excess_ann_return": active.mean() * 252,
+            "ls_turnover": ls["turnover"].mean(),
+            "lo_turnover": lo["turnover"].mean(),
+            "benchmark_sharpe": bench.mean() / bench.std() * np.sqrt(252),
             "n_days": len(ic),
         }
     return pd.DataFrame(rows).T
+
+
+# ---------------------------------------------------------------- composite selection (Stage 7)
+
+def select_alphas(daily_ic, in_sample_end, min_icir):
+    """Choose alphas using IN-SAMPLE data only.
+
+    daily_ic: DataFrame of daily 1-day rank ICs, one column per alpha.
+    Rule: mean IC > 0 and annualized ICIR >= min_icir, both measured up to
+    in_sample_end. Returns (list of selected alphas, in-sample stats table).
+    """
+    ic = daily_ic.loc[:in_sample_end]   # nothing after this date is ever looked at
+    stats = pd.DataFrame({
+        "is_mean_ic": ic.mean(),
+        "is_icir_ann": ic.mean() / ic.std() * np.sqrt(252),
+    })
+    stats["selected"] = (stats["is_mean_ic"] > 0) & (stats["is_icir_ann"] >= min_icir)
+    return list(stats.index[stats["selected"]]), stats

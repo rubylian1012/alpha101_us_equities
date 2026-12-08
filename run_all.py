@@ -12,11 +12,12 @@ import pandas as pd
 from scipy.stats import norm
 
 from src import config
-from src.alphas import compute_all, reversal_control
+from src.alphas import composite, compute_all, reversal_control
 from src.data import ROOT, build_panels, summarize
 from src.backtest import backtest_all, backtest_alpha
-from src.evaluate import evaluate_all, forward_returns, ic_difference_t, period_comparison, rank_ic
-from src.plots import rolling_ic_grid
+from src.evaluate import (evaluate_all, forward_returns, ic_difference_t, period_comparison, rank_ic,
+                          select_alphas)
+from src.plots import equity_curve, rolling_ic_grid
 
 REPORTS = ROOT / "reports"
 
@@ -130,6 +131,51 @@ def main():
     print(view("ls_net_sharpe").round(3).to_string())
     print(f"\n  long-only information ratio vs equal-weight universe, net of {config.COST_BPS} bps")
     print(view("lo_excess_ir_net").round(3).to_string())
+
+    # Stage 7: composite with an out-of-sample test
+    oos_start = str(pd.Timestamp(config.IN_SAMPLE_END) + pd.Timedelta(days=1))[:10]
+    selected, is_stats = select_alphas(daily_ic[list(alphas)], config.IN_SAMPLE_END, config.SELECT_MIN_ICIR)
+    print(f"\nCOMPOSITE: selection on {config.START[:4]}-{config.IN_SAMPLE_END[:4]} only "
+          f"(mean IC > 0 and annualized ICIR >= {config.SELECT_MIN_ICIR})")
+    print(is_stats.round(4).to_string())
+    print(f"  selected: {selected}")
+
+    composites = {"selected": composite(alphas, selected, panels["universe"], config.ZSCORE_CLIP),
+                  "all 10": composite(alphas, list(alphas), panels["universe"], config.ZSCORE_CLIP)}
+    split = {"in sample": (config.START, config.IN_SAMPLE_END), "out of sample": (oos_start, config.END)}
+    comp_rows, comp_bt = [], {}
+    for name, sig in composites.items():
+        sig = sig.where(panels["universe"])
+        ic = rank_ic(sig, fwd1)
+        for c in config.COST_BPS_GRID:
+            bt = backtest_alpha(sig, panels, c, fwd1)
+            comp_bt[(name, c)] = bt
+            stats = period_comparison(ic, bt, split)
+            for period, r in stats.iterrows():
+                comp_rows.append({"composite": name, "cost_bps": c, "period": period, **r.to_dict()})
+    comp = pd.DataFrame(comp_rows)
+    comp.to_csv(REPORTS / "composite_summary.csv", index=False, float_format="%.6f")
+
+    show = comp[comp["cost_bps"] == config.COST_BPS].set_index(["composite", "period"])
+    print(f"\n  signal and portfolio statistics at {config.COST_BPS} bps per side")
+    print(show[["mean_ic", "icir_ann", "t_stat_nw", "ls_gross_sharpe", "ls_net_sharpe", "ls_turnover"]]
+          .round(4).to_string())
+    print()
+    print(show[["lo_net_sharpe", "benchmark_sharpe", "lo_excess_ann_return", "lo_excess_ir_net", "lo_turnover"]]
+          .round(4).to_string())
+    print("\n  net Sharpe by cost, selected composite")
+    sel = comp[comp["composite"] == "selected"]
+    for col in ["ls_net_sharpe", "lo_net_sharpe", "lo_excess_ir_net"]:
+        print(f"\n  {col}")
+        print(sel.pivot(index="period", columns="cost_bps", values=col).round(3).to_string())
+
+    bt_sel = comp_bt[("selected", config.COST_BPS)]
+    equity_curve(bt_sel["long_only"]["net"], bt_sel["benchmark"], REPORTS / "composite_equity.png",
+                 split_date=oos_start, strategy_label="Composite, long-only, net",
+                 benchmark_label="Equal-weight universe",
+                 title=f"Composite (alphas {', '.join(f'#{k}' for k in selected)}) vs benchmark, "
+                       f"net of {config.COST_BPS} bps per side")
+    print(f"\nSaved {REPORTS / 'composite_equity.png'}")
 
     ic_plot = daily_ic.rename(columns=lambda k: "Control: 5-day reversal" if k == "control" else f"Alpha #{k}")
     rolling_ic_grid(ic_plot, REPORTS / "rolling_ic.png")
