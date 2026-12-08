@@ -60,3 +60,20 @@ behave differently from the paper's version.
   may remain.
 - **Dividend-adjusted prices** make early-year dollar volumes slightly too
   low, which only matters for the liquidity screen's $5M floor.
+
+## Operators
+
+`src/operators.py` implements the operators from Appendix A of the paper on
+wide DataFrames: rank, scale, delay, delta, ts_sum, ts_mean, ts_std, ts_min,
+ts_max, ts_argmin, ts_argmax, ts_rank, ts_corr, ts_cov, decay_linear,
+signedpower, sign, log, abs, adv. Conventions where the paper is silent:
+
+- Windows include today and need d valid values (any NaN in the window gives NaN).
+- rank and ts_rank are percentiles in (0, 1]; ties get the average rank.
+- ts_argmax / ts_argmin return "days ago" (0 = today). The paper's wording
+  is ambiguous; none of the 10 alphas here uses them.
+- ts_std and ts_cov use the n-1 denominator.
+
+`tests/test_operators.py` checks each operator against hand-computed values,
+and checks that no time-series operator looks ahead: changing the last two
+days of input must not change any earlier output. Run `python -m pytest -q`.
